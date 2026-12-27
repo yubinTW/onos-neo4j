@@ -15,8 +15,6 @@
  */
 package yubincom;
 
-import com.google.common.collect.ImmutableSet;
-
 import org.neo4j.driver.v1.AuthTokens;
 import org.neo4j.driver.v1.Driver;
 import org.neo4j.driver.v1.GraphDatabase;
