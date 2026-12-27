@@ -43,7 +43,6 @@ import org.onosproject.net.link.LinkService;
 import org.onosproject.net.Link;
 
 import java.util.Dictionary;
-import java.util.Properties;
 import java.util.Map;
 import java.util.HashMap;
 
@@ -53,16 +52,22 @@ import static org.onlab.util.Tools.get;
  * Skeletal ONOS application component.
  */
 @Component(immediate = true, service = { SomeInterface.class }, property = {
-        "someProperty=Some Default String Value", })
+        "someProperty=Some Default String Value",
+        "neo4jUri=bolt://127.0.0.1:7687",
+        "neo4jUsername=neo4j",
+        "neo4jPassword=", })
 public class AppComponent implements SomeInterface {
 
     private final Logger log = LoggerFactory.getLogger(getClass());
 
     /** Some configurable property. */
     private String someProperty;
-    private String uri = "bolt://127.0.0.1:7687";
-    private String username = "neo4j";
-    private String password = "password";
+    /** Neo4j bolt URI. */
+    private String neo4jUri = "bolt://127.0.0.1:7687";
+    /** Neo4j user name. */
+    private String neo4jUsername = "neo4j";
+    /** Neo4j password. The app does not connect until this is set. */
+    private String neo4jPassword = "";
 
     private Driver driver;
 
@@ -79,10 +84,53 @@ public class AppComponent implements SomeInterface {
     protected LinkService linkService;
 
     @Activate
-    protected void activate() {
+    protected void activate(ComponentContext context) {
         cfgService.registerProperties(getClass());
         log.info("Started yo yo ~ Yubin App");
-        driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password));
+        modified(context);
+    }
+
+    @Deactivate
+    protected void deactivate() {
+        cfgService.unregisterProperties(getClass(), false);
+        closeDriver();
+        log.info("Stopped");
+    }
+
+    @Modified
+    public synchronized void modified(ComponentContext context) {
+        if (context == null) {
+            return;
+        }
+        Dictionary<?, ?> properties = context.getProperties();
+        someProperty = get(properties, "someProperty");
+
+        String uri = valueOrDefault(get(properties, "neo4jUri"), neo4jUri);
+        String username = valueOrDefault(get(properties, "neo4jUsername"), neo4jUsername);
+        String password = valueOrDefault(get(properties, "neo4jPassword"), "");
+        boolean changed = !uri.equals(neo4jUri)
+                || !username.equals(neo4jUsername)
+                || !password.equals(neo4jPassword);
+        neo4jUri = uri;
+        neo4jUsername = username;
+        neo4jPassword = password;
+
+        if (neo4jPassword.isEmpty()) {
+            closeDriver();
+            log.warn("neo4jPassword is not set, not connecting to Neo4j");
+        } else if (changed || driver == null) {
+            closeDriver();
+            connectAndSync();
+        }
+        log.info("Reconfigured");
+    }
+
+    private static String valueOrDefault(String value, String defaultValue) {
+        return value == null || value.isEmpty() ? defaultValue : value;
+    }
+
+    private void connectAndSync() {
+        driver = GraphDatabase.driver(neo4jUri, AuthTokens.basic(neo4jUsername, neo4jPassword));
         clearDatabase();
         printGreeting("Hello Neo4j!");
 
@@ -93,28 +141,18 @@ public class AppComponent implements SomeInterface {
         for (Link link : linkService.getLinks()) {
             addLinkToDatabase(link);
         }
-        
+
         for (Host host : hostService.getHosts()) {
             addHostToDatabase(host);
         }
-        
-        
-        log.info("End of activate()");
+        log.info("Synced topology to Neo4j");
     }
 
-    @Deactivate
-    protected void deactivate() {
-        cfgService.unregisterProperties(getClass(), false);
-        log.info("Stopped");
-    }
-
-    @Modified
-    public void modified(ComponentContext context) {
-        Dictionary<?, ?> properties = context != null ? context.getProperties() : new Properties();
-        if (context != null) {
-            someProperty = get(properties, "someProperty");
+    private void closeDriver() {
+        if (driver != null) {
+            driver.close();
+            driver = null;
         }
-        log.info("Reconfigured");
     }
 
     @Override
@@ -175,7 +213,6 @@ public class AppComponent implements SomeInterface {
 
 
     public void printGreeting(final String message) {
-        // driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password) );
         try (Session session = driver.session()) {
             String greeting = session.writeTransaction(new TransactionWork<String>() {
                 @Override
